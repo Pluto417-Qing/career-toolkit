@@ -32,11 +32,15 @@ class ExperienceRanker:
 
         参数：
             profile: 用户信息库
-            jd_analysis: JD 分析结果
+            jd_analysis: JD 分析结果（无 JD 时为 None）
 
         返回：
             筛选结果
         """
+        # 无 JD 时使用空分析结果（通用版模式）
+        if jd_analysis is None:
+            jd_analysis = {}
+
         # 提取 JD 关键词和概念
         jd_keywords = self._extract_all_keywords(jd_analysis)
         jd_concepts = jd_analysis.get("concept_mapping", [])

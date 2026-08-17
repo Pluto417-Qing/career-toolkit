@@ -145,6 +145,7 @@ class ResumeOrchestrator:
                     "error": str(e),
                 })
                 result["errors"].append(f"JD 分析失败：{e}")
+                result["status"] = "error"
                 return result
 
         # Step 3: 筛选经历（基于 JD 或默认策略）
@@ -167,6 +168,7 @@ class ResumeOrchestrator:
                 "error": str(e),
             })
             result["errors"].append(f"经历筛选失败：{e}")
+            result["status"] = "error"
             return result
 
         # Step 4: 精简内容
@@ -192,6 +194,7 @@ class ResumeOrchestrator:
                 "error": str(e),
             })
             result["errors"].append(f"内容精简失败：{e}")
+            result["status"] = "error"
             return result
 
         # Step 5: 生成问题（仅当有 JD 时）

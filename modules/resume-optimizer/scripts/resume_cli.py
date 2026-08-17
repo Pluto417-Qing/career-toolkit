@@ -6,8 +6,11 @@
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
+
+import yaml
 
 # 添加模块路径
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -90,14 +93,15 @@ def create_parser():
     # ═══════════════════════════════════════════
     build_parser = subparsers.add_parser("build", help="构建简历")
     build_parser.add_argument("user_id", help="用户 ID")
-    build_parser.add_argument("--jd", required=True, help="JD 文件路径或文本")
+    build_parser.add_argument("--jd", help="JD 文件路径或文本（省略则生成通用版）")
     build_parser.add_argument("--out-dir", default="output", help="输出目录")
-    build_parser.add_argument("--template", default="modern",
-                              choices=["classic", "modern", "minimal", "creative"],
-                              help="模板风格")
+    build_parser.add_argument("--theme", default="modern",
+                              help="主题（classic/modern/minimal/compact/elegant/academic/infographic/creative/executive/metro/tech）")
     build_parser.add_argument("--format", default="html",
                               choices=["html", "markdown", "json"],
                               help="输出格式")
+    build_parser.add_argument("--pdf", action="store_true",
+                             help="同时生成 PDF（调用 resume-builder 的一页纸兜底）")
     build_parser.add_argument("--interactive", action="store_true",
                               help="交互模式")
     build_parser.add_argument("--verbose", action="store_true",
@@ -538,20 +542,22 @@ def _resolve_pending_entries(manager: ProfileManager, user_id: str,
 
 
 def cmd_build(args):
-    """构建简历。"""
-    print(f"🔨 构建简历...")
+    """构建简历（有 JD → JD 适配版，无 JD → 通用版）。"""
+    mode = "JD 适配版" if args.jd else "通用版"
+    print(f"🔨 构建简历（{mode}）...")
     print(f"   用户 ID: {args.user_id}")
-    print(f"   JD: {args.jd}")
-    print(f"   模板: {args.template}")
+    print(f"   主题: {args.theme}")
 
     # 初始化构建器
     builder = ResumeBuilder()
 
-    # 加载 JD
-    jd_text = load_jd(args.jd)
-    if not jd_text:
-        print("❌ 无法加载 JD")
-        return
+    # 加载 JD（可选）
+    jd_text = None
+    if args.jd:
+        jd_text = load_jd(args.jd)
+        if not jd_text:
+            print("❌ 无法加载 JD")
+            return
 
     # 构建简历
     result = builder.build_resume(args.user_id, jd_text)
@@ -566,28 +572,50 @@ def cmd_build(args):
         for step in result["steps"]:
             status = "✅" if step["status"] == "success" else "❌"
             print(f"   {status} {step['step']}")
+            if step.get("error"):
+                print(f"      ⚠️  {step['error']}")
             if step.get("data"):
                 for key, value in step["data"].items():
                     print(f"      - {key}: {value}")
 
-    # 获取模板
-    template_manager = TemplateManager()
-    template = template_manager.get_template(args.template)
-    if not template:
-        print(f"❌ 模板不存在：{args.template}")
-        return
+    # 保存 resume.yaml（给 render.py 消费）
+    output_dir = Path(args.out_dir) / args.user_id
+    output_dir.mkdir(parents=True, exist_ok=True)
+    resume_yaml_path = output_dir / "resume.yaml"
+
+    # 剥离内部元数据（line_count/estimated_pages 等），只保留渲染需要的数据
+    render_data = {k: v for k, v in result["resume"].items()
+                   if k not in ("line_count", "word_count",
+                               "estimated_pages", "fits_one_page")}
+    with open(resume_yaml_path, "w", encoding="utf-8") as f:
+        yaml.dump(render_data, f, allow_unicode=True,
+                 sort_keys=False, default_flow_style=False)
+    print(f"\n💾 resume.yaml 已保存：{resume_yaml_path}")
 
     # 渲染
-    output = template.render(result["resume"], args.format)
+    if args.pdf:
+        # 调用 resume-builder 的 render.py（含一页纸兜底）
+        render_py = (Path(__file__).resolve().parent.parent.parent
+                     / "resume-builder" / "scripts" / "render.py")
+        cmd = [sys.executable, str(render_py), str(resume_yaml_path),
+               "--theme", args.theme, "--out-dir", str(output_dir), "--pdf"]
+        print(f"📄 调用 render.py 生成 PDF...")
+        subprocess.run(cmd, check=True)
+        print(f"✅ PDF 已生成：{output_dir / 'resume.pdf'}")
+    else:
+        # 用 TemplateManager 渲染 HTML/Markdown/JSON
+        template_manager = TemplateManager()
+        template = template_manager.get_template(args.theme)
+        if not template:
+            print(f"❌ 主题不存在：{args.theme}")
+            print(f"   可用主题：{', '.join(t['name'] for t in template_manager.list_templates())}")
+            return
 
-    # 保存
-    output_path = Path(args.out_dir) / args.user_id / "resume.html"
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(output, encoding="utf-8")
-
-    print(f"\n✅ 简历已生成：{output_path}")
-    print(f"   页数：{result['resume'].get('estimated_pages')}")
-    print(f"   是否一页：{result['resume'].get('fits_one_page')}")
+        output = template.render(render_data, args.format)
+        ext = {"html": "html", "markdown": "md", "json": "json"}[args.format]
+        out_file = output_dir / f"resume.{ext}"
+        out_file.write_text(output, encoding="utf-8")
+        print(f"✅ 简历已生成：{out_file}")
 
     # 显示问题
     if result["questions"]:
