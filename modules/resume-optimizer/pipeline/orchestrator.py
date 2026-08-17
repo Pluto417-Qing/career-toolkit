@@ -16,6 +16,7 @@ from jd.jd_analyzer import JDAnalyzer
 from ranker.experience_ranker import ExperienceRanker
 from condenser.content_condenser import ContentCondenser
 from question.question_generator import QuestionGenerator
+from freshness.freshness_checker import FreshnessChecker
 
 
 class ResumeOrchestrator:
@@ -51,6 +52,10 @@ class ResumeOrchestrator:
         self.question_generator = QuestionGenerator(
             self.config.get("max_questions", 10)
         )
+        self.freshness_checker = FreshnessChecker(
+            self.profile_manager,
+            self.config.get("freshness_days", 30)
+        )
 
     def build_resume(self, user_id: str, jd_text: Optional[str] = None,
                      update_profile: bool = True) -> dict:
@@ -77,6 +82,28 @@ class ResumeOrchestrator:
             "errors": [],
         }
 
+        # Step 0: 新鲜度检查（不阻塞，仅报告）
+        try:
+            freshness_report = self.freshness_checker.check_and_prompt(
+                user_id, auto_skip=True
+            )
+            result["freshness"] = freshness_report["report"]
+            result["steps"].append({
+                "step": "check_freshness",
+                "status": "success",
+                "data": {
+                    "is_fresh": freshness_report["report"]["is_fresh"],
+                    "stale_count": freshness_report["report"]["stale_count"],
+                    "action": freshness_report["action"],
+                }
+            })
+        except Exception as e:
+            result["steps"].append({
+                "step": "check_freshness",
+                "status": "error",
+                "error": str(e),
+            })
+
         # Step 1: 加载信息库
         profile = self.profile_manager.load_profile(user_id)
         if not profile:
@@ -91,6 +118,8 @@ class ResumeOrchestrator:
                 "education_count": len(profile.get("education", [])),
                 "work_count": len(profile.get("work", [])),
                 "projects_count": len(profile.get("projects", [])),
+                "github_repos_count": len(profile.get("github_repos", [])),
+                "publications_count": len(profile.get("publications", [])),
             }
         })
 
