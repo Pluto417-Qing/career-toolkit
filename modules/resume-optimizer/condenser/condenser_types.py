@@ -4,14 +4,31 @@ from typing import TypedDict
 
 
 class CondensedEntry(TypedDict, total=False):
-    """精简后的条目。"""
+    """精简后的条目（与 resume-builder 的 YAML 源格式对齐）。"""
     id: str
-    entry_type: str
-    title: str  # 条目标题
-    subtitle: str  # 副标题（如职位、学历等）
-    period: str  # 时间范围
-    highlights: list[str]  # 精简后的亮点
-    tech_stack: list[str]  # 技术栈
+    # 教育背景字段
+    institution: str
+    area: str
+    degree: str
+    gpa: str
+    rank: str
+    # 工作经历字段
+    organization: str
+    position: str
+    department: str
+    type: str  # 实习/全职
+    summary: str
+    # 项目经历字段
+    name: str
+    role: str
+    url: str
+    # 通用字段
+    start: str
+    end: str
+    location: str
+    courses: list[str]
+    tech: list[str]
+    highlights: list[str]
 
 
 class CondensedResume(TypedDict, total=False):

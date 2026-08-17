@@ -99,17 +99,7 @@ class ContentCondenser:
         return condensed_resume
 
     def _condense_education(self, entry: dict) -> CondensedEntry:
-        """精简教育背景。"""
-        condensed = {
-            "id": entry.get("id", ""),
-            "entry_type": "education",
-            "title": entry.get("institution", ""),
-            "subtitle": f"{entry.get('area', '')} · {entry.get('degree', '')}" if entry.get("area") else "",
-            "period": f"{entry.get('start', '')} - {entry.get('end', '')}" if entry.get("start") else "",
-            "highlights": [],
-        }
-
-        # 添加 GPA 和核心课程
+        """精简教育背景（输出 resume-builder 源格式）。"""
         highlights = []
         if entry.get("gpa"):
             highlights.append(f"GPA: {entry['gpa']}")
@@ -118,68 +108,69 @@ class ContentCondenser:
             if isinstance(honors, list) and honors:
                 highlights.append(f"荣誉：{', '.join(honors[:2])}")
 
-        # 添加核心课程（从 descriptor 获取）
         descriptor = entry.get("descriptor", {})
         if descriptor.get("core_courses_confirmed"):
             courses = entry.get("courses", [])
             if courses:
                 highlights.append(f"核心课程：{', '.join(courses[:4])}")
 
-        condensed["highlights"] = highlights
-        return condensed
-
-    def _condense_work_entry(self, entry: dict) -> CondensedEntry:
-        """精简工作经历。"""
-        condensed = {
+        return {
             "id": entry.get("id", ""),
-            "entry_type": "work",
-            "title": entry.get("organization", ""),
-            "subtitle": entry.get("position", ""),
-            "period": f"{entry.get('start', '')} - {entry.get('end', '')}" if entry.get("start") else "",
-            "highlights": [],
-            "tech_stack": entry.get("tech", []),
+            "institution": entry.get("institution", ""),
+            "area": entry.get("area", ""),
+            "degree": entry.get("degree", ""),
+            "gpa": entry.get("gpa", ""),
+            "rank": entry.get("rank", ""),
+            "start": entry.get("start", ""),
+            "end": entry.get("end", ""),
+            "location": entry.get("location", ""),
+            "courses": entry.get("courses", []),
+            "highlights": highlights,
         }
 
+    def _condense_work_entry(self, entry: dict) -> CondensedEntry:
+        """精简工作经历（输出 resume-builder 源格式）。"""
         # 合并双视角（项目背景 + 个人贡献）
         if self.config["merge_dual_perspective"]:
             highlights = self._merge_dual_perspective(entry)
         else:
-            # 仅使用个人贡献
             highlights = self._extract_contributions(entry)
 
-        # 精简亮点
         highlights = self._trim_highlights(highlights)
 
-        condensed["highlights"] = highlights
-        return condensed
-
-    def _condense_project_entry(self, entry: dict) -> CondensedEntry:
-        """精简项目经历。"""
-        condensed = {
+        return {
             "id": entry.get("id", ""),
-            "entry_type": "projects",
-            "title": entry.get("name", ""),
-            "subtitle": entry.get("role", ""),
-            "period": "",
-            "highlights": [],
-            "tech_stack": entry.get("tech", []),
+            "organization": entry.get("organization", ""),
+            "position": entry.get("position", ""),
+            "department": entry.get("department", ""),
+            "type": entry.get("type", ""),
+            "start": entry.get("start", ""),
+            "end": entry.get("end", ""),
+            "location": entry.get("location", ""),
+            "tech": entry.get("tech", []),
+            "highlights": highlights,
         }
 
-        # 如果有 URL，添加到副标题
-        if entry.get("url"):
-            condensed["subtitle"] = f"{entry.get('role', '')} · {entry['url']}"
-
+    def _condense_project_entry(self, entry: dict) -> CondensedEntry:
+        """精简项目经历（输出 resume-builder 源格式）。"""
         # 合并双视角
         if self.config["merge_dual_perspective"]:
             highlights = self._merge_dual_perspective(entry)
         else:
             highlights = self._extract_contributions(entry)
 
-        # 精简亮点
         highlights = self._trim_highlights(highlights)
 
-        condensed["highlights"] = highlights
-        return condensed
+        return {
+            "id": entry.get("id", ""),
+            "name": entry.get("name", ""),
+            "role": entry.get("role", ""),
+            "start": entry.get("start", entry.get("start_date", "")),
+            "end": entry.get("end", entry.get("end_date", "")),
+            "url": entry.get("url", ""),
+            "tech": entry.get("tech", []),
+            "highlights": highlights,
+        }
 
     def _merge_dual_perspective(self, entry: dict) -> list[str]:
         """合并项目双视角。
@@ -346,14 +337,14 @@ class ContentCondenser:
         return False
 
     def _extract_skills(self, profile: dict) -> list[dict]:
-        """提取技能列表。"""
+        """提取技能列表（与 resume-builder 格式对齐）。"""
         skills = profile.get("skills", [])
         result = []
 
         for skill in skills:
             result.append({
-                "id": skill.get("id", ""),
                 "name": skill.get("name", ""),
+                "level": skill.get("level", ""),
                 "keywords": skill.get("keywords", []),
             })
 
@@ -387,11 +378,18 @@ class ContentCondenser:
 
         # 计算字数
         word_count = 0
+        for edu in resume.get("education", []):
+            word_count += len(edu.get("institution", ""))
+            word_count += len(edu.get("area", ""))
+        for w in resume.get("work", []):
+            word_count += len(w.get("organization", ""))
+            word_count += len(w.get("position", ""))
+        for p in resume.get("projects", []):
+            word_count += len(p.get("name", ""))
+            word_count += len(p.get("role", ""))
         for section in ["education", "work", "projects"]:
             for entry in resume.get(section, []):
-                word_count += len(entry.get("title", ""))
-                word_count += len(entry.get("subtitle", ""))
-                word_count += len(entry.get("highlights", [])) * 30  # 估算每个亮点 30 字
+                word_count += len(entry.get("highlights", [])) * 30
 
         resume["line_count"] = line_count
         resume["word_count"] = word_count
