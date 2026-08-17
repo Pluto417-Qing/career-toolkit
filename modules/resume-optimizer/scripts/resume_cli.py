@@ -21,6 +21,11 @@ from condenser.highlighter import Highlighter
 from question.question_generator import QuestionGenerator
 from pipeline.orchestrator import ResumeOrchestrator
 from pipeline.template_system import TemplateManager
+from analyzers.github_analyzer import GitHubAnalyzer
+from analyzers.paper_analyzer import PaperAnalyzer
+from freshness.freshness_checker import FreshnessChecker
+from timeline.parser import extract_timeline_events, detect_gaps
+from timeline.renderer_html import render_html
 
 # 向后兼容别名
 ResumeBuilder = ResumeOrchestrator
@@ -50,6 +55,14 @@ def main():
         cmd_templates(args)
     elif args.command == "compare":
         cmd_compare(args)
+    elif args.command == "github":
+        cmd_github(args)
+    elif args.command == "paper":
+        cmd_paper(args)
+    elif args.command == "timeline":
+        cmd_timeline(args)
+    elif args.command == "check-fresh":
+        cmd_check_fresh(args)
 
 
 def create_parser():
@@ -131,6 +144,56 @@ def create_parser():
     compare_parser.add_argument("--jd", required=True, help="JD 文件路径")
     compare_parser.add_argument("--out", help="对比报告输出路径")
 
+    # ═══════════════════════════════════════════
+    # github 命令：GitHub 仓库分析
+    # ═══════════════════════════════════════════
+    github_parser = subparsers.add_parser("github", help="GitHub 仓库分析")
+    github_sub = github_parser.add_subparsers(dest="github_action", help="GitHub 操作")
+
+    g_search = github_sub.add_parser("search", help="搜索并过滤用户仓库")
+    g_search.add_argument("--user-id", required=True, help="信息库用户 ID")
+    g_search.add_argument("--github-user", required=True, help="GitHub 用户名")
+    g_search.add_argument("--include-forks", action="store_true", help="包含 fork 仓库")
+
+    g_analyze = github_sub.add_parser("analyze", help="深度分析单个仓库")
+    g_analyze.add_argument("--user-id", required=True, help="信息库用户 ID")
+    g_analyze.add_argument("--github-user", required=True, help="GitHub 用户名")
+    g_analyze.add_argument("--repo", required=True, help="owner/repo 格式的仓库名")
+
+    g_update = github_sub.add_parser("update", help="增量更新已存储的仓库")
+    g_update.add_argument("--user-id", required=True, help="信息库用户 ID")
+    g_update.add_argument("--github-user", required=True, help="GitHub 用户名")
+
+    # ═══════════════════════════════════════════
+    # paper 命令：论文分析
+    # ═══════════════════════════════════════════
+    paper_parser = subparsers.add_parser("paper", help="论文分析")
+    paper_sub = paper_parser.add_subparsers(dest="paper_action", help="论文操作")
+
+    p_analyze = paper_sub.add_parser("analyze", help="从 URL 分析论文")
+    p_analyze.add_argument("--user-id", required=True, help="信息库用户 ID")
+    p_analyze.add_argument("--url", required=True, help="论文 URL（DOI / ArXiv / 其他）")
+    p_analyze.add_argument("--non-interactive", action="store_true",
+                           help="非交互模式（不询问个人贡献）")
+
+    # ═══════════════════════════════════════════
+    # timeline 命令：时间轴可视化
+    # ═══════════════════════════════════════════
+    timeline_parser = subparsers.add_parser("timeline", help="生成知识库时间轴")
+    timeline_parser.add_argument("--user-id", required=True, help="信息库用户 ID")
+    timeline_parser.add_argument("--out", default="timeline.html",
+                                help="HTML 输出路径（默认 timeline.html）")
+    timeline_parser.add_argument("--min-gap", type=int, default=3,
+                                help="最小空白期月数（默认 3）")
+
+    # ═══════════════════════════════════════════
+    # check-fresh 命令：新鲜度检查
+    # ═══════════════════════════════════════════
+    fresh_parser = subparsers.add_parser("check-fresh", help="检查外部数据新鲜度")
+    fresh_parser.add_argument("--user-id", required=True, help="信息库用户 ID")
+    fresh_parser.add_argument("--days", type=int, default=30,
+                             help="过期阈值天数（默认 30）")
+
     return parser
 
 
@@ -164,9 +227,24 @@ def cmd_update(args):
             print("\n   是否刷新外部数据？[全部刷新 / 逐个选择 / 跳过]")
             choice = input("   > ").strip().lower()
             if choice in ("全部刷新", "all", "a"):
-                print("   ℹ️  刷新功能将在 P1 模块实现后启用")
+                github_user = _get_github_user(args, profile)
+                if github_user:
+                    print(f"\n   🔄 增量更新 GitHub 仓库...")
+                    gh = GitHubAnalyzer()
+                    res = gh.incremental_update(
+                        profile.get("github_repos", []), github_user)
+                    print(f"   ✅ 更新 {len(res['updated'])} 个，"
+                          f"跳过 {len(res['skipped'])} 个，"
+                          f"失败 {len(res['errors'])} 个")
+                    if res["updated"]:
+                        # 合并跳过的和更新的（都含 data 字段）
+                        all_repos = [s["data"] for s in res["skipped"]]
+                        all_repos += [u["data"] for u in res["updated"]]
+                        manager.update_profile(args.user_id,
+                                             {"github_repos": all_repos})
             elif choice in ("逐个选择", "select", "s"):
-                print("   ℹ️  刷新功能将在 P1 模块实现后启用")
+                print("   ℹ️  请使用 'resume github update' 或"
+                      "'resume paper analyze' 逐个更新")
             else:
                 print("   ⏭️  跳过新鲜度刷新")
         else:
@@ -184,11 +262,27 @@ def cmd_update(args):
     if "1" in additions:
         _add_work_entry_interactive(manager, args.user_id)
     if "2" in additions:
-        print("\n   ℹ️  GitHub 仓库分析将在 P1 模块实现后启用")
-        print("   可以先用 profile add 手动添加仓库信息")
+        github_user = _get_github_user(args, profile)
+        if github_user:
+            print(f"\n   🔍 搜索 GitHub 用户：{github_user}")
+            gh = GitHubAnalyzer()
+            repos = gh.search_repos(github_user)
+            worth = [r for r in repos if r.get("_filter_flag") == "worth_analyzing"]
+            if worth:
+                print(f"   找到 {len(worth)} 个值得分析的仓库：")
+                for i, r in enumerate(worth):
+                    print(f"   [{i+1}] {r['full_name']} (⭐{r['stars']})")
+                print("   请用 'resume github analyze --user-id "
+                      f"{args.user_id} --github-user {github_user} "
+                      "--repo owner/repo' 深度分析")
+            else:
+                print("   未找到值得分析的仓库")
     if "3" in additions:
-        print("\n   ℹ️  论文解析将在 P1 模块实现后启用")
-        print("   可以先用 profile add 手动添加论文信息")
+        print("\n   📄 论文解析")
+        url = input("   论文 URL？(DOI / ArXiv / 其他) ").strip()
+        if url:
+            print(f"   请用 'resume paper analyze --user-id "
+                  f"{args.user_id} --url {url}' 分析")
     if "4" in additions:
         _add_award_entry_interactive(manager, args.user_id)
 
@@ -291,8 +385,8 @@ def _interactive_first_setup(manager: ProfileManager, args):
 
     if github_user:
         print(f"\n📦 GitHub 用户名: {github_user}")
-        print("   GitHub 仓库分析将在 P1 模块实现后可用")
-        print("   现在可以先跳过，之后用 'resume update' 再添加")
+        print("   可用 'resume github search --user-id "
+              f"{args.user_id} --github-user {github_user}' 分析仓库")
 
     print(f"\n📋 信息库汇总：")
     print(f"   - 基础信息: {name}, {label}")
@@ -659,6 +753,385 @@ def cmd_compare(args):
 
 
 # ═══════════════════════════════════════════════════════════
+# GitHub 仓库分析命令
+# ═══════════════════════════════════════════════════════════
+
+def cmd_github(args):
+    """GitHub 仓库分析。"""
+    if not args.github_action:
+        print("❌ 请指定子命令：search / analyze / update")
+        return
+
+    if args.github_action == "search":
+        _github_search(args)
+    elif args.github_action == "analyze":
+        _github_analyze(args)
+    elif args.github_action == "update":
+        _github_update(args)
+
+
+def _github_search(args):
+    """搜索并过滤用户仓库。"""
+    print(f"🔍 搜索 GitHub 用户：{args.github_user}")
+
+    analyzer = GitHubAnalyzer()
+    repos = analyzer.search_repos(args.github_user, args.include_forks)
+
+    if not repos:
+        print("❌ 未找到仓库或 API 调用失败（可能需要设置 GITHUB_TOKEN）")
+        return
+
+    # 按过滤标记分组
+    worth = [r for r in repos if r["_filter_flag"] == "worth_analyzing"]
+    low = [r for r in repos if r["_filter_flag"] == "low_activity"]
+    dead = [r for r in repos if r["_filter_flag"] == "skip_dead"]
+
+    print(f"\n📊 共找到 {len(repos)} 个仓库：")
+    print(f"   ✅ 值得分析：{len(worth)} 个")
+    print(f"   ⚠️  低活跃度：{len(low)} 个")
+    print(f"   ❌ 已停滞：{len(dead)} 个")
+
+    print(f"\n✅ 值得分析的仓库：")
+    for r in worth:
+        stars = r["stars"]
+        lang = r["language"] or "-"
+        pushed = r["pushed_at"][:10] if r["pushed_at"] else "?"
+        desc = r["description"][:40] + "..." if len(r["description"]) > 40 else r["description"]
+        print(f"   - {r['full_name']} (⭐{stars}, {lang}, {pushed})")
+        if desc:
+            print(f"     {desc}")
+
+    # 交互式选择要深度分析的仓库
+    print(f"\n是否深度分析某些仓库？输入序号（逗号分隔），或输入 s 跳过")
+    for i, r in enumerate(worth):
+        print(f"   [{i+1}] {r['full_name']}")
+    choice = input("   > ").strip()
+
+    if choice.lower() == "s" or not choice:
+        print("⏭️  跳过深度分析")
+        return
+
+    manager = ProfileManager()
+    for idx in choice.split(","):
+        idx = idx.strip()
+        if not idx.isdigit():
+            continue
+        i = int(idx) - 1
+        if 0 <= i < len(worth):
+            repo = worth[i]
+            print(f"\n🔍 深度分析：{repo['full_name']}")
+            owner_repo = repo["full_name"]
+            if "/" in owner_repo:
+                owner, repo_name = owner_repo.split("/", 1)
+                data = analyzer.deep_analyze(owner, repo_name, args.github_user)
+                if "error" in data:
+                    print(f"   ❌ {data['error']}")
+                else:
+                    contrib = data.get("contribution_analysis", {})
+                    print(f"   ⭐ {data['stars']} stars, 语言: {data['language_primary']}")
+                    print(f"   📝 提交: {contrib.get('total_commits', 0)}"
+                          f" (占比 {contrib.get('contribution_ratio', 0)})")
+                    print(f"   🔀 PR: {contrib.get('pr_count', 0)}"
+                          f" (已合并 {contrib.get('pr_merged', 0)})")
+                    print(f"   👤 角色: {contrib.get('role', '')}")
+
+                    # 交互式确认是否保存
+                    save = input("   保存到信息库？[y/n] ").strip().lower()
+                    if save in ("y", "yes"):
+                        manager.add_entry(args.user_id, "github_repos", data)
+                        print("   ✅ 已保存")
+
+
+def _github_analyze(args):
+    """深度分析单个仓库。"""
+    print(f"🔍 深度分析仓库：{args.repo}")
+
+    if "/" not in args.repo:
+        print("❌ 仓库名格式应为 owner/repo")
+        return
+
+    analyzer = GitHubAnalyzer()
+    owner, repo = args.repo.split("/", 1)
+    data = analyzer.deep_analyze(owner, repo, args.github_user)
+
+    if "error" in data:
+        print(f"❌ {data['error']}")
+        return
+
+    contrib = data.get("contribution_analysis", {})
+    print(f"\n📊 分析结果：")
+    print(f"   仓库：{data.get('repo_full_name', '')}")
+    print(f"   描述：{data.get('description', '')}")
+    print(f"   ⭐ {data.get('stars', 0)} stars, {data.get('forks', 0)} forks")
+    print(f"   主语言：{data.get('language_primary', '-')}")
+    print(f"   提交：{contrib.get('total_commits', 0)}"
+          f" / {contrib.get('total_repo_commits', 0)}"
+          f" (占比 {contrib.get('contribution_ratio', 0)})")
+    print(f"   PR：{contrib.get('pr_count', 0)}"
+          f" (已合并 {contrib.get('pr_merged', 0)})")
+    print(f"   角色：{contrib.get('role', '')}")
+    print(f"   时间：{contrib.get('first_commit', '?')[:10]}"
+          f" → {contrib.get('last_commit', '?')[:10]}")
+
+    key_modules = contrib.get("key_modules", [])
+    if key_modules:
+        print(f"\n   关键模块：")
+        for m in key_modules[:5]:
+            tag = " (主要)" if m.get("is_primary") else ""
+            print(f"   - {m['path']} ({m['changes']} 次变更){tag}")
+
+    # 交互式填写个人贡献描述
+    print(f"\n── 个人贡献描述（你做了什么，逐条输入，空行结束）──")
+    contributions = []
+    while True:
+        line = input("> ").strip()
+        if not line:
+            break
+        contributions.append(line)
+
+    if contributions:
+        data["extracted_contributions"] = contributions
+
+    # 参考论文的 Author Contributions
+    save = input("\n保存到信息库？[y/n] ").strip().lower()
+    if save in ("y", "yes"):
+        manager = ProfileManager()
+        manager.add_entry(args.user_id, "github_repos", data)
+        print(f"✅ 已保存到 {args.user_id} 的信息库")
+
+
+def _github_update(args):
+    """增量更新已存储的仓库。"""
+    print(f"🔄 增量更新 GitHub 仓库...")
+
+    manager = ProfileManager()
+    profile = manager.load_profile(args.user_id)
+    if not profile:
+        print(f"❌ 用户信息库不存在：{args.user_id}")
+        return
+
+    stored_repos = profile.get("github_repos", [])
+    if not stored_repos:
+        print("ℹ️  信息库中没有 GitHub 仓库记录")
+        return
+
+    print(f"   共 {len(stored_repos)} 个已存储仓库")
+
+    analyzer = GitHubAnalyzer()
+    result = analyzer.incremental_update(stored_repos, args.github_user)
+
+    skipped = result["skipped"]
+    updated = result["updated"]
+    errors = result["errors"]
+
+    print(f"\n📊 更新结果：")
+    print(f"   ⏭️  跳过（状态不变）：{len(skipped)} 个")
+    print(f"   ✅ 已更新：{len(updated)} 个")
+    print(f"   ❌ 失败：{len(errors)} 个")
+
+    for u in updated:
+        print(f"\n   ✅ {u['repo']} - {u['reason']}")
+        # 更新信息库中的对应条目
+        for i, r in enumerate(stored_repos):
+            if r.get("repo_full_name") == u["repo"]:
+                stored_repos[i] = u["data"]
+                break
+
+    for repo_name, err in errors:
+        print(f"   ❌ {repo_name} - {err}")
+
+    # 保存更新后的信息库
+    if updated:
+        manager.update_profile(args.user_id, {"github_repos": stored_repos})
+        print(f"\n💾 信息库已更新")
+
+
+# ═══════════════════════════════════════════════════════════
+# 论文分析命令
+# ═══════════════════════════════════════════════════════════
+
+def cmd_paper(args):
+    """论文分析。"""
+    if not args.paper_action:
+        print("❌ 请指定子命令：analyze")
+        return
+
+    if args.paper_action == "analyze":
+        _paper_analyze(args)
+
+
+def _paper_analyze(args):
+    """从 URL 分析论文。"""
+    print(f"📄 分析论文：{args.url}")
+
+    analyzer = PaperAnalyzer()
+    result = analyzer.analyze(args.url)
+
+    if "error" in result:
+        print(f"❌ {result['error']}")
+        return
+
+    print(f"\n📊 论文信息：")
+    print(f"   标题：{result.get('title', '')}")
+    print(f"   期刊/会议：{result.get('venue', '')}")
+    print(f"   发表日期：{result.get('publish_date', '')}")
+    print(f"   DOI：{result.get('doi', '-') or '-'}")
+    print(f"   ArXiv：{result.get('arxiv_id', '-') or '-'}")
+
+    authors = result.get("authors", [])
+    if authors:
+        print(f"   作者：{', '.join(a['name'] for a in authors[:5])}"
+              + (f" 等 {len(authors)} 人" if len(authors) > 5 else ""))
+
+    citations = result.get("citations", 0)
+    if citations:
+        print(f"   引用数：{citations}")
+
+    if result.get("pdf_parsed"):
+        print(f"\n   📝 解决的问题：")
+        problem = result.get("problem_summary", "")
+        print(f"   {problem[:200]}..." if len(problem) > 200 else f"   {problem}")
+
+        results_summary = result.get("results_summary", [])
+        if results_summary:
+            print(f"\n   📊 主要成果：")
+            for r in results_summary[:5]:
+                print(f"   - {r[:100]}")
+
+        # Author Contributions 参考
+        author_contrib = result.get("author_contributions_raw", "")
+        if author_contrib:
+            print(f"\n   ℹ️  论文中的 Author Contributions 段落（供参考）：")
+            print(f"   {author_contrib[:300]}...")
+
+    # 交互式询问"你做了什么"
+    if not args.non_interactive:
+        print(f"\n── 个人贡献（你做了什么）──")
+        print("   请描述你在这篇论文中的具体贡献（输入 's' 跳过）：")
+        contribution = input("   > ").strip()
+        if contribution.lower() == "s" or not contribution:
+            print("   ⏭️  跳过（可稍后用 profile 补充）")
+        else:
+            result["user_contribution"] = contribution
+
+    # 交互式标记作者位置
+    if not args.non_interactive and authors:
+        print(f"\n   作者列表（共 {len(authors)} 人）：")
+        for i, a in enumerate(authors):
+            print(f"   [{i+1}] {a['name']}")
+        pos = input("   你是第几作者？（输入序号，或 s 跳过） ").strip()
+        if pos.lower() != "s" and pos.isdigit():
+            idx = int(pos) - 1
+            if 0 <= idx < len(authors):
+                for i, a in enumerate(authors):
+                    a["is_me"] = (i == idx)
+                result["authors"] = authors
+                print(f"   ✅ 已标记：{authors[idx]['name']}")
+
+    # 保存
+    save = input("\n保存到信息库？[y/n] ").strip().lower()
+    if save in ("y", "yes"):
+        manager = ProfileManager()
+        manager.add_entry(args.user_id, "publications", result)
+        print(f"✅ 已保存到 {args.user_id} 的信息库")
+
+
+# ═══════════════════════════════════════════════════════════
+# 时间轴可视化命令
+# ═══════════════════════════════════════════════════════════
+
+def cmd_timeline(args):
+    """生成知识库时间轴 HTML。"""
+    print(f"📅 生成时间轴：{args.user_id}")
+
+    manager = ProfileManager()
+    profile = manager.load_profile(args.user_id)
+    if not profile:
+        print(f"❌ 用户信息库不存在：{args.user_id}")
+        return
+
+    # 提取事件
+    events = extract_timeline_events(profile)
+    if not events:
+        print("❌ 信息库中没有可用的时间数据")
+        return
+
+    # 检测空白期
+    gaps = detect_gaps(events, min_gap_months=args.min_gap)
+
+    user_name = profile.get("basics", {}).get("name", args.user_id)
+
+    print(f"\n📊 时间轴统计：")
+    print(f"   总事件数：{len(events)}")
+    print(f"   空白期数：{len(gaps)}")
+
+    # 按类别统计
+    type_counts = {}
+    for e in events:
+        type_counts[e.entry_type] = type_counts.get(e.entry_type, 0) + 1
+    print(f"   类别分布：")
+    type_labels = {
+        "education": "教育", "work": "工作", "project": "项目",
+        "github_repo": "GitHub", "publication": "论文", "award": "奖项",
+    }
+    for t, c in type_counts.items():
+        print(f"     - {type_labels.get(t, t)}: {c}")
+
+    if gaps:
+        print(f"\n⚠️  检测到 {len(gaps)} 个空白期：")
+        for g in gaps:
+            print(f"   - {g['start'][:7]} → {g['end'][:7]}"
+                  f" ({g['gap_months']} 个月)"
+                  f" [{g['after_event']} → {g['before_event']}]")
+
+    # 渲染 HTML
+    html = render_html(events, user_name, gaps)
+
+    output_path = Path(args.out)
+    output_path.write_text(html, encoding="utf-8")
+    print(f"\n✅ 时间轴已生成：{output_path.absolute()}")
+
+
+# ═══════════════════════════════════════════════════════════
+# 新鲜度检查命令
+# ═══════════════════════════════════════════════════════════
+
+def cmd_check_fresh(args):
+    """检查外部数据新鲜度。"""
+    print(f" freshness 检查：{args.user_id}")
+
+    manager = ProfileManager()
+    checker = FreshnessChecker(manager, threshold_days=args.days)
+    report = checker.check(args.user_id)
+
+    if report["is_fresh"]:
+        print("✅ 所有外部数据在新鲜期内")
+        return
+
+    print(f"⚠️  检测到 {report['stale_count']} 个可能过期的条目：")
+    print()
+
+    stale = report["stale_entries"]
+    for i, entry in enumerate(stale):
+        days = entry.get("days_since_check", -1)
+        if days >= 0:
+            time_str = f"{days} 天前检查"
+        else:
+            time_str = "从未检查"
+        print(f"   [{i+1}] [{entry['type']}] {entry['name']}")
+        print(f"       最后检查：{time_str}")
+
+    last_sync = report.get("last_sync_check", "")
+    if last_sync:
+        print(f"\n   上次全局同步：{last_sync}")
+
+    print(f"\n💡 建议：{report['recommendation']}")
+    print(f"   可用以下命令更新：")
+    print(f"   - resume github update --user-id {args.user_id} --github-user <name>")
+    print(f"   - resume paper analyze --user-id {args.user_id} --url <url>")
+
+
+# ═══════════════════════════════════════════════════════════
 # 辅助函数
 # ═══════════════════════════════════════════════════════════
 
@@ -677,6 +1150,21 @@ def load_jd(source: str) -> str:
     else:
         # 假设是直接输入的文本
         return source
+
+
+def _get_github_user(args, profile: dict) -> str:
+    """从参数或信息库获取 GitHub 用户名。"""
+    github_user = getattr(args, "github_user", None)
+    if github_user:
+        return github_user
+
+    # 从信息库的 profiles 列表提取
+    for p in profile.get("basics", {}).get("profiles", []):
+        if p.get("network", "").lower() == "github":
+            return p.get("username", "")
+
+    # 交互式询问
+    return input("   GitHub 用户名？ ").strip() or ""
 
 
 def handle_interactive_questions(builder: ResumeBuilder, user_id: str,

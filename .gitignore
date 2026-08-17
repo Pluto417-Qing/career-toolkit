@@ -13,3 +13,5 @@ output/
 
 # 测试产物
 test_resume.yaml
+test_timeline.html
+.cache/

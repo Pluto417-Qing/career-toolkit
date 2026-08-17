@@ -30,7 +30,15 @@ class APICache:
                 "RESUME_CACHE_DIR",
                 str(Path.home() / ".resume-skill" / "cache")
             ))
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+        except (PermissionError, OSError):
+            # 降级到项目本地 .cache 目录
+            self.cache_dir = Path(".cache")
+            try:
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                self.cache_dir = None  # 完全禁用缓存
 
     def _make_key(self, url: str, params: dict = None) -> str:
         """生成缓存键。"""
@@ -51,6 +59,8 @@ class APICache:
         返回：
             缓存数据，或 None 如果未命中/过期
         """
+        if self.cache_dir is None:
+            return None
         key = self._make_key(url, params)
         path = self.cache_dir / f"{key}.json"
 
@@ -69,6 +79,8 @@ class APICache:
 
     def set(self, url: str, params: dict, response: dict):
         """写入缓存。"""
+        if self.cache_dir is None:
+            return
         key = self._make_key(url, params)
         path = self.cache_dir / f"{key}.json"
         data = {
@@ -76,10 +88,15 @@ class APICache:
             "_url": url,
             "response": response,
         }
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                        encoding="utf-8")
+        try:
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                            encoding="utf-8")
+        except OSError:
+            pass  # 缓存写入失败不影响主流程
 
     def clear(self):
         """清空缓存。"""
+        if self.cache_dir is None:
+            return
         for f in self.cache_dir.glob("*.json"):
             f.unlink()
