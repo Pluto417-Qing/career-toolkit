@@ -8,6 +8,7 @@ import argparse
 import json
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 import yaml
@@ -538,20 +539,81 @@ def _check_pending_entries(profile: dict) -> list[dict]:
 
 def _resolve_pending_entries(manager: ProfileManager, user_id: str,
                               profile: dict, pending: list[dict]):
-    """逐个解决待确认条目。"""
+    """逐个交互解决待补充条目。
+
+    对每个 need_supplement 条目，根据缺失字段结构化追问：
+    - project_context：项目做了什么 + 规模
+    - personal_contribution：你做了什么（多条，每条含 action/result）
+    若 missing 为非结构化字符串则回退为简单文本输入。
+    """
     for p in pending:
-        print(f"\n   [{p['type']}] {p['name']}")
-        print(f"   待补充：{p['missing']}")
-        answer = input("   请输入补充内容（输入 's' 跳过）: ").strip()
-        if answer.lower() == "s":
+        section = p.get("section") or p.get("type", "")
+        entry_name = p.get("name", "")
+        missing_fields = p.get("missing", [])
+        entry_id = p.get("id", "")
+
+        # 归一化为列表
+        if isinstance(missing_fields, str):
+            missing_fields = [missing_fields]
+
+        print(f"\n   ── [{section}] {entry_name} ──")
+
+        updates = {}
+        need_project = any("project_context" in m for m in missing_fields)
+        need_contrib = any("personal_contribution" in m for m in missing_fields)
+
+        # 无特定匹配时回退为简单输入
+        if not need_project and not need_contrib:
+            print(f"   待补充：{', '.join(missing_fields)}")
+            answer = input("   请输入补充内容（输入 s 跳过）: ").strip()
+            if answer.lower() != "s" and answer:
+                manager.update_entry(user_id, section, entry_id, {
+                    "descriptor": {
+                        "need_supplement": False,
+                        "supplemented_value": answer,
+                    }
+                })
+                print("   ✅ 已更新")
             continue
-        if answer:
-            manager.update_entry(user_id, p["type"], p["id"], {
-                "descriptor": {
-                    "need_supplement": False,
-                    "supplemented_value": answer,
+
+        # 追问项目背景
+        if need_project:
+            print(f"   📋 项目背景（项目做了什么）")
+            desc = input("   项目描述（简述目标和业务价值，输入 s 跳过）: ").strip()
+            if desc.lower() == "s" or not desc:
+                desc = ""
+            scale = input("   项目规模（如日活500万+、服务100万用户）: ").strip()
+            if scale.lower() == "s":
+                scale = ""
+            if desc or scale:
+                updates["project_context"] = {
+                    "name": entry_name,
+                    "description": desc,
+                    "scale": scale,
                 }
-            })
+
+        # 追问个人贡献
+        if need_contrib:
+            print(f"   👤 个人贡献（你做了什么）")
+            print(f"   逐条输入，每条一个贡献，空行结束：")
+            contributions = []
+            while True:
+                line = input(f"   贡献 {len(contributions)+1}: ").strip()
+                if not line or line.lower() == "s":
+                    break
+                contributions.append({
+                    "id": f"contrib_{uuid.uuid4().hex[:6]}",
+                    "text": line,
+                })
+            if contributions:
+                updates["personal_contribution"] = contributions
+
+        # 标记已补充
+        updates.setdefault("descriptor", {})
+        updates["descriptor"]["need_supplement"] = False
+
+        if updates.get("project_context") or updates.get("personal_contribution"):
+            manager.update_entry(user_id, section, entry_id, updates)
             print("   ✅ 已更新")
 
 

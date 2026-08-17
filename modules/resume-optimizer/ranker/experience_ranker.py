@@ -45,6 +45,9 @@ class ExperienceRanker:
         jd_keywords = self._extract_all_keywords(jd_analysis)
         jd_concepts = jd_analysis.get("concept_mapping", [])
 
+        # 通用版模式：无 JD 关键词时跳过分数阈值
+        is_general_mode = len(jd_keywords) == 0
+
         # 评分各类经历
         education_ranked = []
         for edu in profile.get("education", []):
@@ -68,7 +71,8 @@ class ExperienceRanker:
 
         # 筛选（取 Top N，且超过阈值）
         result = self._select_top_entries(
-            education_ranked, work_ranked, projects_ranked
+            education_ranked, work_ranked, projects_ranked,
+            is_general_mode=is_general_mode
         )
 
         return result
@@ -382,24 +386,45 @@ class ExperienceRanker:
 
     def _select_top_entries(self, education: list[RankedEntry],
                             work: list[RankedEntry],
-                            projects: list[RankedEntry]) -> SelectionResult:
-        """选择 Top N 条目。"""
+                            projects: list[RankedEntry],
+                            is_general_mode: bool = False) -> SelectionResult:
+        """选择 Top N 条目。
+
+        有 JD 时按分数阈值筛选；无 JD（通用版）时跳过阈值，
+        按 user_importance_rating 降序选择。
+        """
         min_score = self.config["min_score_threshold"]
 
-        # 筛选工作经历
-        selected_work = [e for e in work
-                         if e["score"] >= min_score and not e["_raw_entry"].get("descriptor", {}).get("hidden", False)]
-        selected_work = selected_work[:self.config["max_work_entries"]]
+        if is_general_mode:
+            # 通用版：按重要性排序，不设分数门槛
+            def _sort_key(e):
+                rating = e.get("_raw_entry", {}).get("descriptor", {}).get(
+                    "user_importance_rating", 5)
+                return -rating
 
-        # 筛选项目经历
-        selected_projects = [e for e in projects
+            selected_work = [e for e in sorted(work, key=_sort_key)
+                             if not e["_raw_entry"].get("descriptor", {}).get("hidden", False)]
+            selected_work = selected_work[:self.config["max_work_entries"]]
+
+            selected_projects = [e for e in sorted(projects, key=_sort_key)
+                                 if not e["_raw_entry"].get("descriptor", {}).get("hidden", False)]
+            selected_projects = selected_projects[:self.config["max_project_entries"]]
+
+            selected_education = sorted(education, key=_sort_key)
+            selected_education = selected_education[:self.config["max_education_entries"]]
+        else:
+            # JD 模式：按分数阈值筛选
+            selected_work = [e for e in work
                              if e["score"] >= min_score and not e["_raw_entry"].get("descriptor", {}).get("hidden", False)]
-        selected_projects = selected_projects[:self.config["max_project_entries"]]
+            selected_work = selected_work[:self.config["max_work_entries"]]
 
-        # 筛选教育经历（通常只取最高分）
-        selected_education = [e for e in education
-                              if e["score"] >= min_score]
-        selected_education = selected_education[:self.config["max_education_entries"]]
+            selected_projects = [e for e in projects
+                                 if e["score"] >= min_score and not e["_raw_entry"].get("descriptor", {}).get("hidden", False)]
+            selected_projects = selected_projects[:self.config["max_project_entries"]]
+
+            selected_education = [e for e in education
+                                  if e["score"] >= min_score]
+            selected_education = selected_education[:self.config["max_education_entries"]]
 
         # 被隐藏的条目
         all_selected_ids = set()
