@@ -38,6 +38,8 @@ def main():
     # 根据命令分发
     if args.command == "build":
         cmd_build(args)
+    elif args.command == "update":
+        cmd_update(args)
     elif args.command == "analyze-jd":
         cmd_analyze_jd(args)
     elif args.command == "profile":
@@ -58,6 +60,17 @@ def create_parser():
     )
 
     subparsers = parser.add_subparsers(dest="command", help="可用命令")
+
+    # ═══════════════════════════════════════════
+    # update 命令：阶段一 - 个人信息更新
+    # ═══════════════════════════════════════════
+    update_parser = subparsers.add_parser("update", help="更新个人信息库")
+    update_parser.add_argument("user_id", help="用户 ID")
+    update_parser.add_argument("--github-user", help="GitHub 用户名（用于仓库分析）")
+    update_parser.add_argument("--freshness-days", type=int, default=30,
+                               help="新鲜度阈值天数（默认 30）")
+    update_parser.add_argument("--skip-freshness", action="store_true",
+                              help="跳过新鲜度检查")
 
     # ═══════════════════════════════════════════
     # build 命令：构建简历
@@ -124,6 +137,311 @@ def create_parser():
 # ═══════════════════════════════════════════════════════════
 # 命令实现
 # ═══════════════════════════════════════════════════════════
+
+def cmd_update(args):
+    """阶段一：个人信息更新。"""
+    manager = ProfileManager()
+    profile = manager.load_profile(args.user_id)
+
+    if not profile:
+        print(f"📝 首次建库：{args.user_id}")
+        _interactive_first_setup(manager, args)
+        return
+
+    # 已有信息库 → 更新流程
+    print(f"👤 用户：{profile.get('basics', {}).get('name', args.user_id)}")
+    updated_at = profile.get("meta", {}).get("updated_at", "未知")
+    print(f"   上次更新：{updated_at}")
+
+    # Step 1: 新鲜度检查
+    if not args.skip_freshness:
+        stale = manager.check_freshness(args.user_id, args.freshness_days)
+        if stale:
+            print(f"\n📊 检测到 {len(stale)} 个可能过期的条目：")
+            for s in stale:
+                days_str = f"{s['days_since_check']} 天前" if s["days_since_check"] >= 0 else "从未检查"
+                print(f"   - [{s['type']}] {s['name']} ({days_str})")
+            print("\n   是否刷新外部数据？[全部刷新 / 逐个选择 / 跳过]")
+            choice = input("   > ").strip().lower()
+            if choice in ("全部刷新", "all", "a"):
+                print("   ℹ️  刷新功能将在 P1 模块实现后启用")
+            elif choice in ("逐个选择", "select", "s"):
+                print("   ℹ️  刷新功能将在 P1 模块实现后启用")
+            else:
+                print("   ⏭️  跳过新鲜度刷新")
+        else:
+            print("\n✅ 所有外部数据在新鲜期内")
+
+    # Step 2: 询问新增内容
+    print("\n📋 自上次更新以来，有新的经历要添加吗？")
+    print("   [1] 新的工作/实习")
+    print("   [2] 新的 GitHub 仓库")
+    print("   [3] 新的论文")
+    print("   [4] 新的奖项/证书")
+    print("   [5] 没有新增")
+    additions = input("   选择（逗号分隔）> ").strip()
+
+    if "1" in additions:
+        _add_work_entry_interactive(manager, args.user_id)
+    if "2" in additions:
+        print("\n   ℹ️  GitHub 仓库分析将在 P1 模块实现后启用")
+        print("   可以先用 profile add 手动添加仓库信息")
+    if "3" in additions:
+        print("\n   ℹ️  论文解析将在 P1 模块实现后启用")
+        print("   可以先用 profile add 手动添加论文信息")
+    if "4" in additions:
+        _add_award_entry_interactive(manager, args.user_id)
+
+    # Step 3: 检查待确认条目
+    pending = _check_pending_entries(profile)
+    if pending:
+        print(f'\n⚠️  以下 {len(pending)} 个条目上次标记为"需补充"：')
+        for p in pending:
+            print(f"   - [{p['type']}] {p['name']}: {p['missing']}")
+        print("   是否现在补充？[y/n]")
+        if input("   > ").strip().lower() in ("y", "yes"):
+            _resolve_pending_entries(manager, args.user_id, profile, pending)
+
+    # Step 4: 确认保存
+    print("\n✅ 信息库已更新")
+    # 更新 last_sync_check
+    import time
+    profile = manager.load_profile(args.user_id)
+    if profile:
+        profile.setdefault("meta", {})["last_sync_check"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        manager.update_profile(args.user_id, {"meta": profile["meta"]})
+
+
+def _interactive_first_setup(manager: ProfileManager, args):
+    """首次建库的交互流程。"""
+    print("\n" + "=" * 60)
+    print("  首次建库流程")
+    print("=" * 60)
+
+    # 基础信息
+    print("\n── 基础信息 ──")
+    name = input("姓名？ ").strip()
+    label = input("当前职位/求职方向？ ").strip()
+    phone = input("手机？（可跳过）").strip() or ""
+    email = input("邮箱？（可跳过）").strip() or ""
+    github_user = args.github_user or input("GitHub 用户名？（可跳过）").strip() or ""
+
+    profiles = []
+    if github_user:
+        profiles.append({"network": "GitHub", "username": github_user,
+                        "url": f"https://github.com/{github_user}"})
+
+    basics = {
+        "name": name, "label": label, "phone": phone,
+        "email": email, "profiles": profiles,
+    }
+
+    # 教育背景
+    education = []
+    print("\n── 教育背景 ──")
+    while True:
+        edu = _input_education()
+        if edu:
+            education.append(edu)
+        if input("还有其他教育经历吗？[y/n] ").strip().lower() not in ("y", "yes"):
+            break
+
+    # 工作经历
+    work = []
+    print("\n── 工作/实习经历 ──")
+    while True:
+        entry = _input_work()
+        if entry:
+            work.append(entry)
+        if input("还有其他工作/实习经历吗？[y/n] ").strip().lower() not in ("y", "yes"):
+            break
+
+    # 技能
+    skills = []
+    print("\n── 技能 ──")
+    print("技能分组录入（格式：组名: 关键词1, 关键词2, ...）")
+    while True:
+        line = input("> ").strip()
+        if not line:
+            break
+        if ":" in line:
+            group_name, keywords = line.split(":", 1)
+            skills.append({
+                "name": group_name.strip(),
+                "keywords": [k.strip() for k in keywords.split(",")],
+            })
+
+    # 奖项
+    awards = []
+    print("\n── 奖项/证书 ──")
+    while True:
+        line = input("> ").strip()
+        if not line:
+            break
+        awards.append({"title": line})
+
+    # 构建 Profile
+    profile_data = {
+        "basics": basics,
+        "education": education,
+        "work": work,
+        "skills": skills,
+        "awards": awards,
+    }
+
+    if github_user:
+        print(f"\n📦 GitHub 用户名: {github_user}")
+        print("   GitHub 仓库分析将在 P1 模块实现后可用")
+        print("   现在可以先跳过，之后用 'resume update' 再添加")
+
+    print(f"\n📋 信息库汇总：")
+    print(f"   - 基础信息: {name}, {label}")
+    print(f"   - 教育: {len(education)} 段")
+    print(f"   - 工作: {len(work)} 段")
+    print(f"   - 技能: {len(skills)} 组")
+    print(f"   - 奖项: {len(awards)} 项")
+
+    confirm = input("\n确认保存？[y/n] ").strip().lower()
+    if confirm in ("y", "yes"):
+        manager.create_profile(args.user_id, profile_data)
+        print(f"✅ 信息库已保存: profiles/{args.user_id}/profile.yaml")
+    else:
+        print("❌ 已取消")
+
+
+def _input_education() -> dict:
+    """交互式输入教育背景。"""
+    institution = input("学校？ ").strip()
+    if not institution:
+        return {}
+    degree = input("学位？ ").strip()
+    area = input("专业？ ").strip()
+    start = input("开始时间？(YYYY.MM) ").strip()
+    end = input("结束时间？(YYYY.MM 或 至今) ").strip()
+    gpa = input("GPA？（可跳过）").strip() or ""
+
+    return {
+        "institution": institution,
+        "degree": degree,
+        "area": area,
+        "start": start,
+        "end": end,
+        "gpa": gpa,
+    }
+
+
+def _input_work() -> dict:
+    """交互式输入工作经历。"""
+    org = input("公司？ ").strip()
+    if not org:
+        return {}
+    position = input("职位？ ").strip()
+    department = input("部门？（可跳过）").strip() or ""
+    start = input("开始时间？(YYYY.MM) ").strip()
+    end = input("结束时间？(YYYY.MM 或 至今) ").strip()
+    tech = input("技术栈？（逗号分隔，可跳过）").strip()
+    tech_list = [t.strip() for t in tech.split(",")] if tech else []
+
+    # 项目背景
+    print("── 项目背景（项目做了什么）──")
+    proj_name = input("项目名称？ ").strip()
+    proj_desc = input("项目是做什么的？ ").strip()
+    proj_scale = input("项目规模/团队大小？ ").strip()
+
+    # 个人贡献
+    print("── 个人贡献（你做了什么，逐条输入，空行结束）──")
+    contributions = []
+    while True:
+        line = input("> ").strip()
+        if not line:
+            break
+        contributions.append({"action": "完成", "target": line})
+
+    importance = input("这段经历重要性？(1-10) ").strip()
+    try:
+        rating = int(importance)
+    except ValueError:
+        rating = 5
+
+    return {
+        "organization": org,
+        "position": position,
+        "department": department,
+        "start": start,
+        "end": end,
+        "tech": tech_list,
+        "project_context": {
+            "name": proj_name,
+            "description": proj_desc,
+            "scale": proj_scale,
+        },
+        "personal_contribution": contributions,
+        "descriptor": {"user_importance_rating": rating},
+    }
+
+
+def _add_work_entry_interactive(manager: ProfileManager, user_id: str):
+    """交互式添加工作条目。"""
+    print("\n── 新增工作/实习经历 ──")
+    entry = _input_work()
+    if entry:
+        manager.add_entry(user_id, "work", entry)
+        print("✅ 已添加")
+
+
+def _add_award_entry_interactive(manager: ProfileManager, user_id: str):
+    """交互式添加奖项条目。"""
+    print("\n── 新增奖项/证书 ──")
+    title = input("奖项/证书名称？ ").strip()
+    if title:
+        award = {"title": title}
+        date = input("获得时间？(可跳过) ").strip()
+        if date:
+            award["date"] = date
+        awarder = input("颁发机构？(可跳过) ").strip()
+        if awarder:
+            award["awarder"] = awarder
+        manager.add_entry(user_id, "award", award)
+        print("✅ 已添加")
+
+
+def _check_pending_entries(profile: dict) -> list[dict]:
+    """检查标记为需补充的条目。"""
+    pending = []
+    for section in ["work", "projects", "education", "github_repos", "publications"]:
+        for entry in profile.get(section, []):
+            desc = entry.get("descriptor", {})
+            if desc.get("need_supplement"):
+                missing = desc.get("missing_fields", "需补充信息")
+                name = (entry.get("organization") or entry.get("name")
+                        or entry.get("title") or entry.get("repo_full_name", ""))
+                pending.append({
+                    "type": section,
+                    "id": entry.get("id", ""),
+                    "name": name,
+                    "missing": missing,
+                })
+    return pending
+
+
+def _resolve_pending_entries(manager: ProfileManager, user_id: str,
+                              profile: dict, pending: list[dict]):
+    """逐个解决待确认条目。"""
+    for p in pending:
+        print(f"\n   [{p['type']}] {p['name']}")
+        print(f"   待补充：{p['missing']}")
+        answer = input("   请输入补充内容（输入 's' 跳过）: ").strip()
+        if answer.lower() == "s":
+            continue
+        if answer:
+            manager.update_entry(user_id, p["type"], p["id"], {
+                "descriptor": {
+                    "need_supplement": False,
+                    "supplemented_value": answer,
+                }
+            })
+            print("   ✅ 已更新")
+
 
 def cmd_build(args):
     """构建简历。"""
