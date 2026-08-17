@@ -19,6 +19,8 @@ from .profile_types import (
     SkillEntry,
     WorkEntry,
     AwardEntry,
+    PublicationEntry,
+    GitHubRepoEntry,
 )
 
 
@@ -295,6 +297,84 @@ class ProfileManager:
                 users.append(d.name)
         return users
 
+    def check_freshness(self, user_id: str,
+                        threshold_days: int = 30) -> list[dict]:
+        """检查外部数据新鲜度。
+
+        对 github_repos 和 publications 中的条目检查 last_checked 字段。
+        如果距今天数 >= threshold_days，标记为"可能过期"。
+
+        参数：
+            user_id: 用户 ID
+            threshold_days: 过期阈值天数（默认 30）
+
+        返回：
+            过期条目列表，每项含 type, id, name, last_checked, days_since_check
+        """
+        import datetime
+
+        profile = self.load_profile(user_id)
+        if not profile:
+            return []
+
+        now = datetime.datetime.now(datetime.timezone.utc)
+        stale_entries = []
+
+        for entry_type in ["github_repos", "publications"]:
+            for entry in profile.get(entry_type, []):
+                last_checked = entry.get("last_checked", "")
+                if not last_checked:
+                    # 从未检查过，标记为过期
+                    stale_entries.append({
+                        "type": entry_type,
+                        "id": entry.get("id", ""),
+                        "name": entry.get("repo_full_name", entry.get("title", "")),
+                        "last_checked": None,
+                        "days_since_check": -1,
+                        "source": entry.get("source", ""),
+                    })
+                    continue
+
+                try:
+                    checked = datetime.datetime.fromisoformat(
+                        last_checked.replace("Z", "+00:00")
+                    )
+                    days = (now - checked).days
+                    if days >= threshold_days:
+                        stale_entries.append({
+                            "type": entry_type,
+                            "id": entry.get("id", ""),
+                            "name": entry.get("repo_full_name", entry.get("title", "")),
+                            "last_checked": last_checked,
+                            "days_since_check": days,
+                            "source": entry.get("source", ""),
+                        })
+                except (ValueError, TypeError):
+                    # 日期解析失败，标记为过期
+                    stale_entries.append({
+                        "type": entry_type,
+                        "id": entry.get("id", ""),
+                        "name": entry.get("repo_full_name", entry.get("title", "")),
+                        "last_checked": last_checked,
+                        "days_since_check": -1,
+                        "source": entry.get("source", ""),
+                    })
+
+        # 同时检查 meta.last_sync_check
+        meta = profile.get("meta", {})
+        last_sync = meta.get("last_sync_check", "")
+        if not last_sync:
+            stale_entries.append({
+                "type": "meta",
+                "id": "last_sync_check",
+                "name": "全局同步时间",
+                "last_checked": None,
+                "days_since_check": -1,
+                "source": "",
+            })
+
+        return stale_entries
+
     def delete_profile(self, user_id: str, confirm: bool = False) -> bool:
         """删除信息库。
 
@@ -377,12 +457,15 @@ class ProfileManager:
 
     def _ensure_ids(self, profile: Profile) -> Profile:
         """确保所有条目都有 ID。"""
-        for key in ["education", "work", "projects", "skills", "awards"]:
+        for key in ["education", "work", "projects", "skills", "awards",
+                     "publications", "github_repos"]:
             for entry in profile.get(key, []):
                 if "id" not in entry:
                     entry["id"] = f"{key[:4]}_{uuid.uuid4().hex[:6]}"
                 if "descriptor" not in entry:
                     entry["descriptor"] = {}
+                if "source" not in entry:
+                    entry["source"] = "manual"
         return profile
 
     def _archive_profile(self, user_id: str, profile: Profile):
@@ -430,6 +513,12 @@ class ProfileManager:
             "skills": "skills",
             "award": "awards",
             "awards": "awards",
+            "publication": "publications",
+            "publications": "publications",
+            "pub": "publications",
+            "github_repo": "github_repos",
+            "github_repos": "github_repos",
+            "repo": "github_repos",
         }
         return mapping.get(entry_type, f"{entry_type}s")
 
