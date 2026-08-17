@@ -360,18 +360,20 @@ class ProfileManager:
                         "source": entry.get("source", ""),
                     })
 
-        # 同时检查 meta.last_sync_check
-        meta = profile.get("meta", {})
-        last_sync = meta.get("last_sync_check", "")
-        if not last_sync:
-            stale_entries.append({
-                "type": "meta",
-                "id": "last_sync_check",
-                "name": "全局同步时间",
-                "last_checked": None,
-                "days_since_check": -1,
-                "source": "",
-            })
+        # 同时检查 meta.last_sync_check（仅当有外部数据时）
+        has_external = bool(profile.get("github_repos")) or bool(profile.get("publications"))
+        if has_external:
+            meta = profile.get("meta", {})
+            last_sync = meta.get("last_sync_check", "")
+            if not last_sync:
+                stale_entries.append({
+                    "type": "meta",
+                    "id": "last_sync_check",
+                    "name": "全局同步时间",
+                    "last_checked": None,
+                    "days_since_check": -1,
+                    "source": "",
+                })
 
         return stale_entries
 
