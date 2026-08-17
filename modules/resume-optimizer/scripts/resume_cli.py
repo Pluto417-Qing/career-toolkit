@@ -16,6 +16,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from profile.profile_manager import ProfileManager, create_profile_from_resume
+from profile.resume_importer import ResumeImporter
 from jd.jd_analyzer import JDAnalyzer
 from ranker.experience_ranker import ExperienceRanker
 from condenser.content_condenser import ContentCondenser
@@ -48,6 +49,8 @@ def main():
         cmd_build(args)
     elif args.command == "update":
         cmd_update(args)
+    elif args.command == "import":
+        cmd_import(args)
     elif args.command == "analyze-jd":
         cmd_analyze_jd(args)
     elif args.command == "profile":
@@ -87,6 +90,17 @@ def create_parser():
                                help="新鲜度阈值天数（默认 30）")
     update_parser.add_argument("--skip-freshness", action="store_true",
                               help="跳过新鲜度检查")
+
+    # ═══════════════════════════════════════════
+    # import 命令：从已有简历导入信息库
+    # ═══════════════════════════════════════════
+    import_parser = subparsers.add_parser("import",
+                                          help="从已有简历 YAML 导入信息库")
+    import_parser.add_argument("user_id", help="用户 ID")
+    import_parser.add_argument("--from-resume", required=True,
+                              help="已有简历 YAML 路径")
+    import_parser.add_argument("--interactive", action="store_true",
+                              help="导入后交互追问空字段")
 
     # ═══════════════════════════════════════════
     # build 命令：构建简历
@@ -539,6 +553,65 @@ def _resolve_pending_entries(manager: ProfileManager, user_id: str,
                 }
             })
             print("   ✅ 已更新")
+
+
+def cmd_import(args):
+    """从已有简历 YAML 导入信息库（只提取硬性信息）。"""
+    resume_path = Path(args.from_resume)
+    if not resume_path.exists():
+        print(f"❌ 简历文件不存在：{resume_path}")
+        return
+
+    print(f"📥 导入简历：{resume_path}")
+    print(f"   用户 ID: {args.user_id}")
+
+    importer = ResumeImporter()
+    result = importer.import_resume(str(resume_path))
+
+    profile = result["profile"]
+    extracted = result["extracted"]
+    stripped = result["stripped"]
+    missing = result["missing"]
+
+    # 保存信息库
+    manager = ProfileManager()
+    # 如果已存在则先删除
+    if manager.load_profile(args.user_id):
+        manager.delete_profile(args.user_id, confirm=True)
+    manager.create_profile(args.user_id, profile)
+    print(f"\n✅ 信息库已创建：profiles/{args.user_id}/profile.yaml")
+
+    # 显示提取统计
+    print(f"\n📊 提取统计：")
+    print(f"   教育：{extracted['education_count']} 条")
+    print(f"   工作：{extracted['work_count']} 条")
+    print(f"   项目：{extracted['project_count']} 条")
+    print(f"   技能：{extracted['skill_count']} 条")
+    print(f"   奖项：{extracted['award_count']} 条")
+
+    # 显示删去的描述性内容
+    if stripped.get("basics"):
+        print(f"\n🗑️  删去的描述性内容：")
+        print(f"   basics: {', '.join(stripped['basics'].keys())}"
+              f"（summary/自我评价等）")
+    if stripped.get("highlights_removed"):
+        print(f"   highlights: {stripped['highlights_removed']} 条"
+              f"（描述性亮点，将在交互中重新采集）")
+
+    # 显示缺失字段
+    if missing:
+        print(f"\n⚠️  需要补充的字段（{len(missing)} 个条目）：")
+        for m in missing:
+            print(f"   [{m['section']}] {m['name']}")
+            print(f"      缺失：{', '.join(m['missing'])}")
+
+        if args.interactive:
+            _resolve_pending_entries(manager, args.user_id, profile, missing)
+        else:
+            print(f"\n💡 提示：用 'resume import {args.user_id}"
+                  f" --from-resume ... --interactive' 交互追问")
+    else:
+        print(f"\n✅ 所有必要字段已提取完整")
 
 
 def cmd_build(args):
