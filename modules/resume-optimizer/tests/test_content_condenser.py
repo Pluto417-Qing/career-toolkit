@@ -202,7 +202,7 @@ def test_basic_condense():
 
     # 检查工作经历亮点
     for work in result["work"]:
-        print(f"\n  💼 {work['title']} - {work['subtitle']}")
+        print(f"\n  💼 {work['organization']} - {work['position']}")
         print(f"     亮点 ({len(work['highlights'])} 条)：")
         for hl in work["highlights"]:
             print(f"     - {hl}")
@@ -330,37 +330,37 @@ def test_further_condense():
         "basics": {"name": "测试"},
         "education": [
             {
-                "title": "学校",
-                "subtitle": "专业",
+                "institution": "学校",
+                "area": "专业",
                 "highlights": [f"亮点{i}" for i in range(10)],
             }
         ],
         "work": [
             {
-                "title": "公司1",
-                "subtitle": "职位",
+                "organization": "公司1",
+                "position": "职位",
                 "highlights": [f"亮点{i}" for i in range(5)],
             },
             {
-                "title": "公司2",
-                "subtitle": "职位",
+                "organization": "公司2",
+                "position": "职位",
                 "highlights": [f"亮点{i}" for i in range(5)],
             },
             {
-                "title": "公司3",
-                "subtitle": "职位",
+                "organization": "公司3",
+                "position": "职位",
                 "highlights": [f"亮点{i}" for i in range(5)],
             },
         ],
         "projects": [
             {
-                "title": "项目1",
-                "subtitle": "角色",
+                "name": "项目1",
+                "role": "角色",
                 "highlights": [f"亮点{i}" for i in range(5)],
             },
             {
-                "title": "项目2",
-                "subtitle": "角色",
+                "name": "项目2",
+                "role": "角色",
                 "highlights": [f"亮点{i}" for i in range(5)],
             },
         ],

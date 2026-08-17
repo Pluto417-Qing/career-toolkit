@@ -143,7 +143,7 @@ class ResumeTemplate:
         return tmpl.render(data=resume_data)
 
     def _render_markdown(self, resume_data: dict) -> str:
-        """渲染 Markdown（与 resume-builder 保持一致）。"""
+        """渲染 Markdown（与 resume-builder 保持一致，使用源格式字段）。"""
         basics = resume_data.get("basics", {})
         parts = [f"# {basics.get('name', '')}", ""]
 
@@ -159,22 +159,26 @@ class ResumeTemplate:
         parts.append("")
 
         for edu in resume_data.get("education", []):
-            parts.append(f"## 📚 {edu.get('institution', edu.get('title', ''))}")
-            parts.append(f"*{edu.get('subtitle', '')} | {edu.get('period', '')}*")
+            parts.append(f"## 📚 {edu.get('institution', '')}")
+            subtitle = " · ".join(filter(None, [edu.get("area", ""), edu.get("degree", "")]))
+            period = f"{edu.get('start', '')} - {edu.get('end', '')}" if edu.get("start") else ""
+            parts.append(f"*{subtitle} | {period}*")
             for hl in edu.get("highlights", []):
                 parts.append(f"- {hl}")
             parts.append("")
 
         for w in resume_data.get("work", []):
-            parts.append(f"## 💼 {w.get('title', '')}")
-            parts.append(f"*{w.get('subtitle', '')} | {w.get('period', '')}*")
+            parts.append(f"## 💼 {w.get('organization', '')}")
+            period = f"{w.get('start', '')} - {w.get('end', '')}" if w.get("start") else ""
+            parts.append(f"*{w.get('position', '')} | {period}*")
             for hl in w.get("highlights", []):
                 parts.append(f"- {hl}")
             parts.append("")
 
         for proj in resume_data.get("projects", []):
-            parts.append(f"## 🚀 {proj.get('title', '')}")
-            parts.append(f"*{proj.get('subtitle', '')}*")
+            parts.append(f"## 🚀 {proj.get('name', '')}")
+            period = f"{proj.get('start', '')} - {proj.get('end', '')}" if proj.get("start") else ""
+            parts.append(f"*{proj.get('role', '')} | {period}*")
             for hl in proj.get("highlights", []):
                 parts.append(f"- {hl}")
             parts.append("")
