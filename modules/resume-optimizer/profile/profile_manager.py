@@ -525,10 +525,43 @@ class ProfileManager:
         return mapping.get(entry_type, f"{entry_type}s")
 
     def _save_yaml(self, path: Path, data: dict):
-        """保存 YAML 文件。"""
+        """保存 YAML 文件（自动按时间倒序排序各小类）。"""
+        data = self._sort_entries_by_date(data)
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             yaml.dump(data, f, allow_unicode=True, sort_keys=False, default_flow_style=False)
+
+    def _sort_entries_by_date(self, profile: dict) -> dict:
+        """按开始时间倒序排序所有时间相关条目（最新在前）。
+
+        针对每个小类（education/work/projects/awards/publications/github_repos）
+        分别按其日期字段排序，保留 skills 等无时间字段的小类原顺序。
+        """
+        # 每个小类可能使用的日期字段（按优先级降序）
+        date_fields = {
+            "education": ["start_date", "start"],
+            "work": ["start_date", "start"],
+            "projects": ["start_date", "start"],
+            "awards": ["date"],
+            "publications": ["publish_date", "date"],
+            "github_repos": ["created_at"],
+        }
+
+        for key, fields in date_fields.items():
+            entries = profile.get(key)
+            if not isinstance(entries, list) or not entries:
+                continue
+
+            def _key(entry):
+                for f in fields:
+                    v = entry.get(f)
+                    if v:
+                        return str(v)
+                return ""
+
+            entries.sort(key=_key, reverse=True)
+
+        return profile
 
     def _load_yaml(self, path: Path) -> dict:
         """加载 YAML 文件。"""
