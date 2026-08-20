@@ -38,6 +38,10 @@ class GitHubAnalyzer:
         self.token = token or os.environ.get("GITHUB_TOKEN", "")
         self.cache = APICache(cache_dir)
 
+    def has_token(self) -> bool:
+        """是否已配置 GitHub token。"""
+        return bool(self.token.strip())
+
     # ═══════════════════════════════════════════
     # 公开方法
     # ═══════════════════════════════════════════
@@ -54,6 +58,9 @@ class GitHubAnalyzer:
             仓库列表，每个含 name, full_name, stars, forks,
             language, pushed_at, description, is_fork, _filter_flag
         """
+        if not self.has_token():
+            return []
+
         # 获取用户信息
         user_info = self._api_get(f"/users/{github_user}")
 
@@ -134,6 +141,9 @@ class GitHubAnalyzer:
         返回：
             分析结果字典，含 contribution_analysis 和仓库元信息
         """
+        if not self.has_token():
+            return {"error": "github_token_required"}
+
         # 获取仓库元信息
         repo_info = self._api_get(f"/repos/{owner}/{repo}")
         if not repo_info or "message" in repo_info:
@@ -238,6 +248,9 @@ class GitHubAnalyzer:
         返回：
             (是否需要更新, 原因)
         """
+        if not self.has_token():
+            return False, "github_token_required"
+
         owner_repo = stored_repo.get("repo_full_name", "")
         if not owner_repo or "/" not in owner_repo:
             return False, "无效的仓库名"
@@ -280,6 +293,13 @@ class GitHubAnalyzer:
                 "errors": [(repo, err)],
             }
         """
+        if not self.has_token():
+            return {
+                "skipped": [],
+                "updated": [],
+                "errors": [("github", "github_token_required")],
+            }
+
         result = {"skipped": [], "updated": [], "errors": []}
 
         for stored in stored_repos:

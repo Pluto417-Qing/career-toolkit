@@ -216,7 +216,7 @@ pip install weasyprint  # 可选，PDF 导出
 modules/
 ├── resume-builder/          # 渲染层（YAML → HTML/PDF/MD）
 │   ├── assets/themes/       # 11 套主题
-│   ├── assets/tsinghua/     # 清华院系/奖学金/经历类型
+│   ├── references/          # schema / 写作建议 / 学校专项参考
 │   └── scripts/             # render / validate / to_markdown
 └── resume-optimizer/        # 编排层（信息库 → YAML）
     ├── profile/             # 信息库管理

@@ -4,7 +4,7 @@
 
 ## 面向人群
 
-**清华大学本科生 / 研究生**。内置清华院系课程体系、经历类型模板、奖学金规范，对话收集时主动引导。
+通用中文简历用户，尤其适合学生、应届生和早期职业候选人。
 
 ## 核心原则
 
@@ -26,20 +26,35 @@
 
 ## 工作流：对话驱动，三阶段自动推进
 
+在完整链路中，本模块通常发生在资料库和 timeline 已基本确认之后：
+
+1. 先完成 Profile 建立或更新
+2. 先展示 timeline 做查漏补缺
+3. 再询问目标 JD
+4. 再确认模板风格
+5. 再围绕 JD 补问少量缺失细节
+6. 最后生成并渲染简历
+
+推荐进入本模块时的起手话术：
+
+> 资料库已经基本够用了。  
+> 你把目标 JD 发我一下；如果还没有，我先给你出一版通用简历。  
+> 然后我再和你确认模板风格，并补问几个必要细节。
+
 ### 阶段 1：对话收集
 
 Agent 主动引导对话，分轮次收集以下信息（不必一次问完，自然穿插即可）：
 
 1. **破冰 & 定位**：你目前是学生还是在职？大概投什么方向？有没有现成简历/经历文档可以参考？
 2. **基础信息**：姓名、联系方式、求职意向一句话、社交主页（GitHub/LinkedIn 等）
-3. **教育背景**：学校（默认清华大学）、院系、专业、学位、GPA/排名（可选）、毕业时间
-   - **清华特色引导**：Agent 根据 [assets/tsinghua/departments.yaml](assets/tsinghua/departments.yaml) 识别用户院系后，主动推荐核心课程列表供选择
+3. **教育背景**：学校、院系、专业、学位、GPA/排名（可选）、毕业时间
+   - **学校专项参考（可选）**：仅当用户明确来自清华大学时，再参考 [references/tsinghua.md](references/tsinghua.md) 中的课程建议
 4. **核心经历**：工作/实习/项目/科研——每段问清楚：做了什么、用了什么技术、成果如何量化
-   - **清华特色引导**：Agent 根据 [assets/tsinghua/experience_types.yaml](assets/tsinghua/experience_types.yaml) 主动询问常见经历（SRT/国创/挑战杯/实验室科研/ACM 等），避免遗漏
+   - **学校专项参考（可选）**：仅当用户背景匹配时，再参考 [references/tsinghua.md](references/tsinghua.md) 里的经历提示，避免遗漏
 5. **技能 & 补充**：技术栈分类、获奖、语言能力、自定义模块
-   - **获奖规范**：按 [assets/tsinghua/scholarships.yaml](assets/tsinghua/scholarships.yaml) 的命名规范和排序规则填写
+   - **获奖规范**：默认按用户原始信息整理；若用户明确来自清华大学，再参考 [references/tsinghua.md](references/tsinghua.md) 里的专项命名建议
 
-6. **模板选择**：信息收集接近完成时，向用户展示可选主题并询问偏好：
+6. **模板选择**：在资料库确认完成、且已明确是否有目标 JD 后，向用户展示可选主题并询问偏好：
    - `classic`：单栏传统中文简历，适合大多数场景
    - `modern`：双栏现代风格，视觉层次分明
    - `academic`：学术长 CV，适合科研/留学申请
@@ -49,6 +64,11 @@ Agent 主动引导对话，分轮次收集以下信息（不必一次问完，�
    - `infographic`：技能进度条+时间线可视化，适合技术岗展示
 
    用户未明确选择时默认 `classic`。选择结果写入 `meta.theme` 字段。
+
+**面向 JD 的补充提问规则**：
+- 如果用户提供了 JD，优先围绕 JD 补问，而不是重新全量采集
+- 只追问会影响筛选、排序、改写或关键词覆盖率的信息
+- 若某条经历与 JD 强相关，但资料库里只有结论没有证据，优先追问量化结果、角色边界和技术细节
 
 **收集技巧**：
 - 用户给出模糊描述时，追问量化数据（"提升了多少？""服务了多少用户？"）
@@ -122,11 +142,9 @@ python3 scripts/render.py <path/to/resume.yaml> --out-dir <output_dir> --pdf
 
 - [assets/schema/resume.schema.json](assets/schema/resume.schema.json) — JSON Schema
 - [assets/themes/](assets/themes/) — 内置主题集
-- [assets/examples/thu-cs-grad.yaml](assets/examples/thu-cs-grad.yaml) — 清华计算机系应届生示例
-- [assets/tsinghua/departments.yaml](assets/tsinghua/departments.yaml) — 清华院系/专业/课程映射
-- [assets/tsinghua/experience_types.yaml](assets/tsinghua/experience_types.yaml) — 清华经历类型与写作模板
-- [assets/tsinghua/scholarships.yaml](assets/tsinghua/scholarships.yaml) — 清华奖学金/荣誉体系
 - [references/schema.md](references/schema.md) — 字段详解（Agent 内部参考）
+- [references/tsinghua.md](references/tsinghua.md) — 清华专项参考入口（仅按需使用）
+- [references/examples/thu-cs-grad.yaml](references/examples/thu-cs-grad.yaml) — 清华计算机系应届生示例
 - [references/writing-tips.md](references/writing-tips.md) — bullet 写作规范
 - [references/themes.md](references/themes.md) — 主题体系与定制指南
 - [scripts/validate.py](scripts/validate.py) — schema 校验

@@ -85,7 +85,7 @@ education:
 custom_sections:
   - title: 考研规划
     items:
-      - heading: 目标院校：清华大学计算机系
+      - heading: 目标院校：某高校计算机学院
         subheading: 学硕（学术型硕士）
         highlights:
           - 一志愿方向：系统软件

@@ -6,6 +6,7 @@
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import uuid
@@ -248,19 +249,22 @@ def cmd_update(args):
             if choice in ("全部刷新", "all", "a"):
                 github_user = _get_github_user(args, profile)
                 if github_user:
-                    print(f"\n   🔄 增量更新 GitHub 仓库...")
-                    gh = GitHubAnalyzer()
-                    res = gh.incremental_update(
-                        profile.get("github_repos", []), github_user)
-                    print(f"   ✅ 更新 {len(res['updated'])} 个，"
-                          f"跳过 {len(res['skipped'])} 个，"
-                          f"失败 {len(res['errors'])} 个")
-                    if res["updated"]:
-                        # 合并跳过的和更新的（都含 data 字段）
-                        all_repos = [s["data"] for s in res["skipped"]]
-                        all_repos += [u["data"] for u in res["updated"]]
-                        manager.update_profile(args.user_id,
-                                             {"github_repos": all_repos})
+                    if not _require_github_token():
+                        print("   ⏭️  跳过 GitHub 刷新")
+                    else:
+                        print(f"\n   🔄 增量更新 GitHub 仓库...")
+                        gh = GitHubAnalyzer()
+                        res = gh.incremental_update(
+                            profile.get("github_repos", []), github_user)
+                        print(f"   ✅ 更新 {len(res['updated'])} 个，"
+                              f"跳过 {len(res['skipped'])} 个，"
+                              f"失败 {len(res['errors'])} 个")
+                        if res["updated"]:
+                            # 合并跳过的和更新的（都含 data 字段）
+                            all_repos = [s["data"] for s in res["skipped"]]
+                            all_repos += [u["data"] for u in res["updated"]]
+                            manager.update_profile(args.user_id,
+                                                 {"github_repos": all_repos})
             elif choice in ("逐个选择", "select", "s"):
                 print("   ℹ️  请使用 'resume github update' 或"
                       "'resume paper analyze' 逐个更新")
@@ -283,19 +287,20 @@ def cmd_update(args):
     if "2" in additions:
         github_user = _get_github_user(args, profile)
         if github_user:
-            print(f"\n   🔍 搜索 GitHub 用户：{github_user}")
-            gh = GitHubAnalyzer()
-            repos = gh.search_repos(github_user)
-            worth = [r for r in repos if r.get("_filter_flag") == "worth_analyzing"]
-            if worth:
-                print(f"   找到 {len(worth)} 个值得分析的仓库：")
-                for i, r in enumerate(worth):
-                    print(f"   [{i+1}] {r['full_name']} (⭐{r['stars']})")
-                print("   请用 'resume github analyze --user-id "
-                      f"{args.user_id} --github-user {github_user} "
-                      "--repo owner/repo' 深度分析")
-            else:
-                print("   未找到值得分析的仓库")
+            if _require_github_token():
+                print(f"\n   🔍 搜索 GitHub 用户：{github_user}")
+                gh = GitHubAnalyzer()
+                repos = gh.search_repos(github_user)
+                worth = [r for r in repos if r.get("_filter_flag") == "worth_analyzing"]
+                if worth:
+                    print(f"   找到 {len(worth)} 个值得分析的仓库：")
+                    for i, r in enumerate(worth):
+                        print(f"   [{i+1}] {r['full_name']} (⭐{r['stars']})")
+                    print("   请用 'resume github analyze --user-id "
+                          f"{args.user_id} --github-user {github_user} "
+                          "--repo owner/repo' 深度分析")
+                else:
+                    print("   未找到值得分析的仓库")
     if "3" in additions:
         print("\n   📄 论文解析")
         url = input("   论文 URL？(DOI / ArXiv / 其他) ").strip()
@@ -937,11 +942,14 @@ def _github_search(args):
     """搜索并过滤用户仓库。"""
     print(f"🔍 搜索 GitHub 用户：{args.github_user}")
 
+    if not _require_github_token():
+        return
+
     analyzer = GitHubAnalyzer()
     repos = analyzer.search_repos(args.github_user, args.include_forks)
 
     if not repos:
-        print("❌ 未找到仓库或 API 调用失败（可能需要设置 GITHUB_TOKEN）")
+        print("❌ 未找到仓库，或 GitHub API 调用失败")
         return
 
     # 按过滤标记分组
@@ -1013,6 +1021,9 @@ def _github_analyze(args):
         print("❌ 仓库名格式应为 owner/repo")
         return
 
+    if not _require_github_token():
+        return
+
     analyzer = GitHubAnalyzer()
     owner, repo = args.repo.split("/", 1)
     data = analyzer.deep_analyze(owner, repo, args.github_user)
@@ -1066,6 +1077,9 @@ def _github_analyze(args):
 def _github_update(args):
     """增量更新已存储的仓库。"""
     print(f"🔄 增量更新 GitHub 仓库...")
+
+    if not _require_github_token():
+        return
 
     manager = ProfileManager()
     profile = manager.load_profile(args.user_id)
@@ -1328,6 +1342,20 @@ def _get_github_user(args, profile: dict) -> str:
 
     # 交互式询问
     return input("   GitHub 用户名？ ").strip() or ""
+
+
+def _require_github_token() -> bool:
+    """GitHub 操作强制要求 token。"""
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if token:
+        return True
+
+    print("❌ GitHub 操作需要先配置 GITHUB_TOKEN。")
+    print("   这是强制要求，用来避免 GitHub API 限流和不完整数据。")
+    print("   PowerShell 示例：")
+    print('   $env:GITHUB_TOKEN = "你的_token"')
+    print("   配置后再重试当前命令。")
+    return False
 
 
 def handle_interactive_questions(builder: ResumeBuilder, user_id: str,
