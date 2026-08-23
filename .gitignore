@@ -1,3 +1,17 @@
 modules/resume-builder/out/
+__pycache__/
+*.pyc
 .DS_Store
 .vscode/*
+
+# Script outputs
+demo/output/
+demo/output-weak/
+demo/output*/
+output/
+*.tmp.json
+
+# Local test artifacts
+test_resume.yaml
+test_timeline.html
+.cache/
